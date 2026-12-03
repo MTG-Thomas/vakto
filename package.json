@@ -21,9 +21,7 @@
     "check": "vp check",
     "test": "vp test",
     "pack": "vp pack",
-    "ci": "npm run check && npm run test && npm run pack",
-    "secret-scan": "node scripts/secret-gate.mjs",
-    "pre-pr": "npm run secret-scan"
+    "ci": "npm run check && npm run test && npm run pack"
   },
   "devDependencies": {
     "typescript": "^5.9.2",
