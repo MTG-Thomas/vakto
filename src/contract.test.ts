@@ -80,11 +80,28 @@ describe("planReconcile", () => {
     expect(plan({ lease: lease({ holder: "vakto@host-b" }) }).kind).toBe("skip");
   });
 
-  it("re-claims after a lease expires", () => {
-    const action = plan({ lease: lease({ expiresAt: "2026-10-12T11:00:00.000Z" }) });
-    expect(action.kind).toBe("claim");
-    if (action.kind === "claim") expect(action.reason).toContain("expired");
-  });
+  it.each(["2026-10-12T11:00:00.000Z", NOW.toISOString()])(
+    "re-claims a lease that expired at %s",
+    (expiresAt) => {
+      expect(plan({ lease: lease({ expiresAt }) })).toEqual({
+        kind: "claim",
+        key: "acme/widget#42",
+        reason: `ready and unclaimed (previous lease by ${HOLDER} expired)`,
+      });
+    },
+  );
+
+  it.each(["not-a-date", "2027-01-01"])(
+    "reports an invalid expiry %s when adding an item to the board",
+    (expiresAt) => {
+      const previous = lease({ holder: "vakto@host-b", expiresAt });
+      expect(plan({ board: undefined, lease: previous })).toEqual({
+        kind: "claim",
+        key: "acme/widget#42",
+        reason: `not on the board yet; add and claim (previous lease by ${previous.holder} had an invalid expiry)`,
+      });
+    },
+  );
 
   it("does nothing when a human removed the ready label", () => {
     const action = plan({ board: item({ labels: ["needs-triage"], status: "Triage" }) });
@@ -133,7 +150,11 @@ describe("lease date dispatch regressions", () => {
     (expiresAt) => {
       const { reconcile, fakeLane } = reconcileWithFakes(expiresAt, NOW);
       expect(isLeaseValid(lease({ expiresAt }), NOW)).toBe(false);
-      expect(reconcile().kind).toBe("claim");
+      expect(reconcile()).toEqual({
+        kind: "claim",
+        key: "acme/widget#42",
+        reason: `ready and unclaimed (previous lease by ${HOLDER} had an invalid expiry)`,
+      });
       expect(fakeLane.dispatches).toBe(1);
     },
   );

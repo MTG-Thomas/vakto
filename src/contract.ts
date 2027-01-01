@@ -79,22 +79,29 @@ export function deriveIdempotencyKey(work: Pick<BoardItem, "repo" | "issueNumber
   return `${work.repo}#${work.issueNumber}`;
 }
 
-/** Evaluate expiry, rejecting an invalid current date rather than permitting a new claim. */
-export function isLeaseValid(lease: Lease | undefined, now: Date): boolean {
+function classifyLease(
+  lease: Lease | undefined,
+  now: Date,
+): "missing" | "invalid" | "expired" | "live" {
   const nowMs = now.getTime();
   if (!Number.isFinite(nowMs))
     throw new RangeError("Lease evaluation requires a valid current date");
-  if (lease === undefined) return false;
+  if (lease === undefined) return "missing";
   const expiresAt = Date.parse(lease.expiresAt);
-  if (Number.isNaN(expiresAt)) return false;
+  if (Number.isNaN(expiresAt)) return "invalid";
   // Date.parse normalizes impossible calendar dates, such as February 30.
   const date = /^([+-]\d{6}|\d{4})-\d{2}-\d{2}(?=T)/.exec(lease.expiresAt)?.[0];
-  if (date === undefined) return false;
+  if (date === undefined) return "invalid";
   const midnight = Date.parse(`${date}T00:00:00.000Z`);
   if (!Number.isFinite(midnight) || !new Date(midnight).toISOString().startsWith(`${date}T`)) {
-    return false;
+    return "invalid";
   }
-  return expiresAt > nowMs;
+  return expiresAt > nowMs ? "live" : "expired";
+}
+
+/** Evaluate expiry, rejecting an invalid current date rather than permitting a new claim. */
+export function isLeaseValid(lease: Lease | undefined, now: Date): boolean {
+  return classifyLease(lease, now) === "live";
 }
 
 /**
@@ -118,21 +125,19 @@ export function planReconcile(input: ReconcileInput): ReconcileAction {
     return { kind: "noop", reason: "ready label is no longer on the item" };
   }
 
-  if (isLeaseValid(lease, now)) {
-    if (lease !== undefined && lease.holder === holder) {
+  const state = classifyLease(lease, now);
+  if (state === "live" && lease !== undefined) {
+    if (lease.holder === holder) {
       // This is the replay path: the item is already ours.
       return { kind: "noop", reason: `already claimed by ${holder} until ${lease.expiresAt}` };
     }
-    return { kind: "skip", reason: `leased by ${lease?.holder} until ${lease?.expiresAt}` };
+    return { kind: "skip", reason: `leased by ${lease.holder} until ${lease.expiresAt}` };
   }
 
-  const expired = lease === undefined ? "" : ` (previous lease by ${lease.holder} expired)`;
-  return {
-    kind: "claim",
-    key,
-    reason:
-      board === undefined
-        ? `not on the board yet; add and claim${expired}`
-        : `ready and unclaimed${expired}`,
-  };
+  let reason = board === undefined ? "not on the board yet; add and claim" : "ready and unclaimed";
+  if (lease !== undefined) {
+    const detail = state === "expired" ? "expired" : "had an invalid expiry";
+    reason += ` (previous lease by ${lease.holder} ${detail})`;
+  }
+  return { kind: "claim", key, reason };
 }
